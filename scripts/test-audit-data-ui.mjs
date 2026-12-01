@@ -17,6 +17,7 @@ const {compareEvidence}=await server.ssrLoadModule('/@fs/'+fileURLToPath(new URL
 let browser;
 const org='00000000-0000-4000-8000-000000000001',tenant='00000000-0000-4000-8000-000000000002';
 const scan='00000000-0000-4000-8000-000000000003',sku='00000000-0000-4000-8000-000000000004';
+const verification='00000000-0000-4000-8000-000000000097';
 const at='2026-11-09T12:00:00.000Z';
 const compareBaseline='00000000-0000-4000-8000-000000000095',compareCurrent='00000000-0000-4000-8000-000000000096';
 try{
@@ -64,9 +65,18 @@ try{
       const differences=records.filter(row=>row.status!=='Unchanged').length;
       return respond({records:url.searchParams.has('summary')?records.length:records,differences});
     }
-    if(url.pathname==='/api/me/scans')return respond({scans:[{scanId:scan,status:'complete',createdAt:at,auditScope:'licensing'},
+    if(url.pathname==='/api/me/scans')return respond({scans:[
+      {scanId:verification,status:'failed',createdAt:at,auditScope:'tenant',purpose:'purview-verification'},
+      {scanId:scan,status:'complete',createdAt:at,auditScope:'licensing'},
       {scanId:'00000000-0000-4000-8000-000000000099',status:'complete',createdAt:at}]});
     if(url.pathname==='/api/me/scans/00000000-0000-4000-8000-000000000099')return respond({scanId:'00000000-0000-4000-8000-000000000099',subscriptionId:tenant,findings:[],...(fullStarted?{auditScope:'tenant'}:{})});
+    if(url.pathname===`/api/me/audits/${verification}`)return respond({
+      audit:{ScanId:verification,Scope:'tenant',CollectorVersion:'purview-dev-verification',Status:'failed',CreatedAtUtc:at},
+      collections:[['purviewDlpPolicies','DLP policies'],['purviewDlpRules','DLP rules']].map(([DataType,Label])=>({
+        DataType,Label,Status:'failed',RecordCount:0,ErrorCode:'purviewCertificateUnavailable',
+      })),
+    });
+    if(url.pathname===`/api/me/audits/${verification}/purviewDlpPolicies`)return respond({rows:[],total:0,pageSize:50});
     if(url.pathname==='/api/me/audits/00000000-0000-4000-8000-000000000099')return respond({audit:{ScanId:'00000000-0000-4000-8000-000000000099',Scope:'tenant',Status:'complete',CreatedAtUtc:at,StartedAtUtc:at,CompletedAtUtc:at},
       collections:['secureScores','secureScoreProfiles','defenderRecommendations','defenderMetadata','exposureScores','deviceSecureScores','endpointRecommendations'].map(DataType=>({DataType,Status:'complete',RecordCount:1,CompletedAtUtc:at})).concat([
         {DataType:'directoryUsers',Status:'complete',RecordCount:1},
@@ -138,9 +148,17 @@ try{
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(`${origin}/audit-data`);
   await page.getByRole('heading',{name:'Audit collection',exact:true}).waitFor();
-  await page.locator(`.scan-history a[href="/audit-data/${scan}/licenses"]`).waitFor();
-  await page.getByLabel('Azure subscription ID',{exact:true}).waitFor();
-  await page.waitForFunction(()=>!document.querySelector('.audit-data-page .step-action')?.disabled);
+  const verificationLink=page.locator(`.scan-history a[href="/audit-data/${verification}"]`);
+  await verificationLink.getByText('Purview DLP verification · failed').waitFor();
+  assert.equal(await page.getByRole('link',{name:'Current audit',exact:true}).getAttribute('href'),`/audit-data/${scan}`);
+  await verificationLink.click();
+  await page.getByRole('heading',{name:'Purview DLP verification',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'0 / 2 scheduled datasets collected'}).waitFor();
+  await page.getByRole('status').filter({hasText:'The Purview collector could not load its certificate'}).waitFor();
+  await page.getByRole('button',{name:'Run tenant audit',exact:true}).click();
+  const subscription=page.getByLabel('Azure subscription ID',{exact:true});
+  await subscription.waitFor();
+  await page.waitForFunction(expected=>document.querySelector('input[placeholder="Subscription used for Azure audit collection"]')?.value===expected,tenant);
   assert.equal(await page.getByRole('button',{name:'Run license audit',exact:true}).count(),0,'License-only launch replaced the main audit.');
   await page.getByRole('button',{name:'Run audit',exact:true}).click();
   await page.waitForURL('**/audit-data/00000000-0000-4000-8000-000000000099');

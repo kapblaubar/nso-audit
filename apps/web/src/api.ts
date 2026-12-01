@@ -89,7 +89,7 @@ export interface BaselineResult {
 }
 
 export interface StarterScan { scanId: string; auditScope?: 'licensing'|'tenant'; score?: number; subscriptionId?: string; baseline?: BaselineResult; findings: Array<{ checkId: string; title: string; status: string; detail: string; evidence?: unknown }> }
-export interface ScanHistoryItem { scanId: string; auditScope?: 'licensing'|'tenant'; status: string; createdAt: string; completedAt?: string; score?: number }
+export interface ScanHistoryItem { scanId: string; auditScope?: 'licensing'|'tenant'; purpose?: 'purview-verification'; status: string; createdAt: string; completedAt?: string; score?: number }
 
 export async function startStarterScan(account: AuditAccount, subscriptionId: string): Promise<StarterScan> {
   if (!appConfig.apiBaseUrl) throw new Error("The NSO Audit API URL is not configured.");

@@ -32,6 +32,7 @@ export function DataAuditPage({account,onSignOut,scanId}:{account:AuditAccount;o
   const initialized=useRef(false);
   const [error,setError]=useState(''),[refresh,setRefresh]=useState(0);
   const [subscriptionId,setSubscriptionId]=useState(''),[auditRunning,setAuditRunning]=useState(false),[auditError,setAuditError]=useState('');
+  const [showAuditForm,setShowAuditForm]=useState(false);
   const [dataType,setDataType]=useState<string>(licensePage?(query.get('view')==='assigned'?'licenseAssignments':'licenses'):requestedDataset??'conditionalAccess');
   const [page,setPage]=useState(1),[search,setSearch]=useState(''),[skuId,setSkuId]=useState(query.get('skuId')??'');
   const [locations,setLocations]=useState(new Map<string,string>()),[referenceError,setReferenceError]=useState('');
@@ -49,7 +50,7 @@ export function DataAuditPage({account,onSignOut,scanId}:{account:AuditAccount;o
       setHistory(rows);
       setLoadingHistory(false);
       if(comparePage)return;
-      const prior=rows.find(row=>row.auditScope!=='licensing');
+      const prior=rows.find(row=>row.auditScope!=='licensing'&&row.purpose!=='purview-verification');
       if(prior){
         const scan=await loadStarterScan(account,prior.scanId);
         if(!cancelled&&scan.subscriptionId)setSubscriptionId(current=>current||scan.subscriptionId!);
@@ -91,7 +92,7 @@ export function DataAuditPage({account,onSignOut,scanId}:{account:AuditAccount;o
     return()=>{cancelled=true;clearTimeout(timer);};
   },[account,scanId,dataType,page,search,skuId,progress,refresh]);
   useEffect(()=>{
-    if(directoryPage||recommendationsPage||!scanId||dataType!=='conditionalAccess'||licensePage||report?.audit.Scope==='tenant')return;
+    if(directoryPage||recommendationsPage||!scanId||!report||dataType!=='conditionalAccess'||licensePage||report.audit.Scope==='tenant')return;
     let cancelled=false;
     setLocations(new Map());setReferenceError('');
     void (async()=>{
@@ -113,7 +114,9 @@ export function DataAuditPage({account,onSignOut,scanId}:{account:AuditAccount;o
     }catch(err){setAuditError(err instanceof Error?err.message:'The audit could not be started.');setAuditRunning(false);}
   };
   const anchorId=history.find(item=>item.scanId===query.get('audit')&&item.auditScope)?.scanId;
-  const currentId=scanId??(comparePage?anchorId:undefined)??history.find(item=>item.auditScope==='tenant'||item.auditScope==='licensing')?.scanId;
+  const verification=report?.audit.CollectorVersion==='purview-dev-verification';
+  const latestAuditId=history.find(item=>item.purpose!=='purview-verification'&&!!item.auditScope)?.scanId;
+  const currentId=(verification?undefined:scanId)??(comparePage?anchorId:undefined)??latestAuditId;
   const auditHref=currentId?`/audit-data/${encodeURIComponent(currentId)}`:'/audit-data';
   const compareHref=currentId?`${auditComparePath}?audit=${encodeURIComponent(currentId)}`:auditComparePath;
   const licensesHref=`${auditHref}/licenses`;
@@ -121,29 +124,32 @@ export function DataAuditPage({account,onSignOut,scanId}:{account:AuditAccount;o
   const datasetLink=(type:string)=>type==='licenses'||type==='licenseAssignments'?licenseLink(type):`${auditHref}?${new URLSearchParams({dataset:type})}`;
   const changeTab=(type:string)=>window.location.assign(licenseLink(type));
   const collection=report?.collections.find(c=>c.DataType===dataType);
+  const auditForm=<div aria-labelledby="run-audit-title"><h2 id="run-audit-title">Run tenant audit</h2>
+    <p>Collect identity, device, Azure, security, backup, and licensing evidence. DLP is included for tenants with Purview collection enabled.</p>
+    <label className="management-field">Azure subscription ID<input value={subscriptionId} onChange={event=>setSubscriptionId(event.target.value)} autoComplete="off" placeholder="Subscription used for Azure audit collection"/></label>
+    <div className="report-actions"><button className="step-action" disabled={viewer||auditRunning||!(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(subscriptionId.trim()))} onClick={()=>void startAudit()}>{auditRunning?'Running audit…':'Run audit'}</button></div>
+    {auditError?<p role="alert" className="auth-error">{auditError}</p>:null}
+  </div>;
   return <main className="report-page"><nav className="nav" aria-label="Audit navigation">
     <a className="brand" href="/"><img className="brand-mark" src="/brand/nsosquare.png" alt="" width="40" height="40"/><span className="brand-name">NSO Audit</span></a>
     <div className="nav-actions"><PortalAccountHeader username={account.username} role={'kind' in account?account.role:'microsoft'}/><ThemeToggle/><button className="text-button" onClick={onSignOut}>Sign out</button></div>
   </nav><section className="report-shell audit-data-page">
     <PortalWorkspaceSelectors/>
     <nav className="audit-workspace-menu" aria-label="Workspace menu"><a href="/audit-data" aria-current={!scanId&&!comparePage?'page':undefined}>Audits</a>
-      {currentId?<a href={auditHref} aria-current={scanId&&!licensePage&&!recommendationsPage&&!directoryPage?'page':undefined}>Current audit</a>:null}<a href={compareHref} aria-current={comparePage?'page':undefined}>Audit Compare</a>
+      {currentId?<a href={auditHref} aria-current={scanId===currentId&&!licensePage&&!recommendationsPage&&!directoryPage?'page':undefined}>Current audit</a>:null}<a href={compareHref} aria-current={comparePage?'page':undefined}>Audit Compare</a>
       {currentId?<><a href={`${auditHref}/recommendations`} aria-current={recommendationsPage?'page':undefined}>Recommendations</a><a href={licensesHref} aria-current={licensePage?'page':undefined}>Licenses</a><a href={`${auditHref}/directory-access`} aria-current={directoryPage?'page':undefined}>Users, Groups &amp; Roles</a></>:partner?<span>No saved audits</span>:<span>Licenses · run an audit first</span>}
       {!partner&&<a href="/onboarding">Connection settings</a>}</nav>
-    <p className="eyebrow">Tenant audit data</p><h1>{comparePage?'Audit Compare':directoryPage?'Users, Groups & Roles':recommendationsPage?'Recommendations':licensePage?'Licenses':scanId?'Audit snapshot':'Audit collection'}</h1>
+    <p className="eyebrow">Tenant audit data</p><h1>{comparePage?'Audit Compare':directoryPage?'Users, Groups & Roles':recommendationsPage?'Recommendations':licensePage?'Licenses':verification?'Purview DLP verification':scanId?'Audit snapshot':'Audit collection'}</h1>
     <p>Tenant ID: {account.tenantId}</p>
     {comparePage?<>{error?<p role="alert" className="auth-error">{error}</p>:<AuditCompare account={account} history={history} loadingHistory={loadingHistory} {...(anchorId?{anchorId}:{})}/>}</>:<>
-    {!scanId?<section>{!partner&&<div aria-labelledby="run-audit-title"><h2 id="run-audit-title">Run tenant audit</h2>
-      <p>Collect the currently supported identity, Conditional Access, MFA, Intune, Microsoft Secure Score, Azure inventory, Defender for Cloud evidence, and Recovery Services backup settings. Save the results and open the audit report.</p>
-      <label className="management-field">Azure subscription ID<input value={subscriptionId} onChange={event=>setSubscriptionId(event.target.value)} autoComplete="off" placeholder="Subscription used for Azure audit collection"/></label>
-      <div className="report-actions"><button className="step-action" disabled={viewer||auditRunning||!(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(subscriptionId.trim()))} onClick={()=>void startAudit()}>{auditRunning?'Running audit…':'Run audit'}</button>
-        <button className="detail-button" onClick={()=>setRefresh(n=>n+1)}>Refresh</button><a className="detail-button" href="/onboarding">Connection settings</a></div>
-      {auditError?<p role="alert" className="auth-error">{auditError}</p>:null}
-      </div>}<h2>Audit data</h2><p>Each run collects timestamped configuration, scores, recommendations, licenses and user assignments into the audit database. Collection progress and missing access are reported separately for each dataset.</p>
+    {!scanId?<section>{!partner&&auditForm}
+      {!partner&&<div className="report-actions"><button className="detail-button" onClick={()=>setRefresh(n=>n+1)}>Refresh</button><a className="detail-button" href="/onboarding">Connection settings</a></div>}
+      <h2>Audit data</h2><p>Each run collects timestamped configuration, scores, recommendations, licenses and user assignments into the audit database. Collection progress and missing access are reported separately for each dataset.</p>
       <p>DLP collection requires an enabled Purview connection. Labels, retention, insider risk, threat and alert policies, and Sentinel connectors are not collected yet.</p>
-    </section>:<><p>Saved tenant audit evidence. Every dataset below belongs to this audit and retains its collection timestamp.</p>
-      <div className="report-actions">{licensePage?<a className="detail-button" href={auditHref}>Back to audit</a>:null}{!partner&&<a className="step-action" href="/audit-data">Run tenant audit</a>}
-        <button className="detail-button" onClick={()=>setRefresh(n=>n+1)}>Refresh</button></div></>}
+    </section>:<><p>{verification?'This Dev verification run requested DLP policies and rules only. Run a tenant audit to collect the broader tenant evidence.':'Saved tenant audit evidence. Every dataset below belongs to this audit and retains its collection timestamp.'}</p>
+      <div className="report-actions">{licensePage?<a className="detail-button" href={auditHref}>Back to audit</a>:null}{!viewer&&<button className="step-action" type="button" aria-expanded={showAuditForm} onClick={()=>setShowAuditForm(open=>!open)}>{showAuditForm?'Hide audit form':'Run tenant audit'}</button>}
+        <button className="detail-button" onClick={()=>setRefresh(n=>n+1)}>Refresh</button></div>
+      {!viewer&&showAuditForm?auditForm:null}</>}
     {viewer?<p>You have read-only access to saved audits.</p>:null}
     {error?<p role="alert" className="auth-error">{error}</p>:null}
     {scanId&&!report&&!error?<p role="status">Loading audit…</p>:null}
@@ -186,7 +192,7 @@ export function DataAuditPage({account,onSignOut,scanId}:{account:AuditAccount;o
           <button className="detail-button" disabled={page*evidence.pageSize>=evidence.total} onClick={()=>setPage(p=>p+1)}>Next</button></div></>:null}
     </section>:null}</>:null}
     <details className="scan-history snapshot-history" open={!report||licensePage||directoryPage||recommendationsPage||report.audit.Scope!=='tenant'}><summary><h2>Audit history</h2><span className="history-count">{history.length} recent runs</span></summary>
-      <div>{history.map(item=><a href={`/${item.auditScope?'audit-data':'reports'}/${encodeURIComponent(item.scanId)}${item.auditScope==='licensing'?'/licenses':''}`} key={item.scanId}><span>{date(item.createdAt)}</span><small>{item.status}</small></a>)}</div>
+      <div>{history.map(item=><a href={`/${item.auditScope?'audit-data':'reports'}/${encodeURIComponent(item.scanId)}${item.auditScope==='licensing'?'/licenses':''}`} key={item.scanId}><span>{date(item.createdAt)}</span><small>{item.purpose==='purview-verification'?'Purview DLP verification · ':''}{item.status}</small></a>)}</div>
     </details></>}
   </section></main>;
 }

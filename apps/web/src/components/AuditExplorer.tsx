@@ -29,11 +29,22 @@ const object=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.
 const when=(v:string|null|undefined)=>v?new Date(v).toLocaleString():'Not provided';
 const name=(r:Row,definitions?:RoleDefinitions)=>sourceRecord(r).roleDefinitionId?roleName(r,definitions):r.DisplayName??r.SourceId??'Unnamed record';
 const readable=(v:unknown)=>String(v??'Not provided').replace(/^#microsoft.graph\./,'').replace(/([a-z])([A-Z])/g,'$1 $2');
+const collectionReasons:Record<string,string>={
+  purviewCertificateUnavailable:'The Purview collector could not load its certificate. Ask an administrator to check the collector’s Key Vault access and certificate configuration.',
+};
+const collectionReason=(code:string)=>collectionReasons[code]??code;
+function categoryStatus(collections:Collection[]){
+  if(!collections.length)return 'Outside this run';
+  if(collections.every(collection=>collection.Status==='complete'))return 'Collected';
+  if(collections.some(collection=>['queued','running'].includes(collection.Status)))return 'Collection in progress';
+  if(collections.some(collection=>collection.Status==='complete'||collection.RecordCount>0))return 'Incomplete coverage';
+  return 'Collection unsuccessful';
+}
 function Notice({collection}:{collection:Collection|undefined}){
-  if(!collection)return <p className="explorer-notice">Not collected in this audit.</p>;
+  if(!collection)return <p className="explorer-notice">No datasets were scheduled for this category.</p>;
   if(collection.Status==='complete')return null;
   return <p className="explorer-notice" role="status">{collection.Status==='missingAccess'?'Access unavailable':collection.Status==='partial'?'Partial collection':collection.Status==='failed'?'Collection failed':'Collection in progress'}.
-    {' '}Saved rows may be incomplete.{collection.ErrorCode?` Reason: ${collection.ErrorCode}.`:''}</p>;
+    {collection.RecordCount>0?' Saved rows may be incomplete.':''}{collection.ErrorCode?` ${collectionReason(collection.ErrorCode)}`:''}</p>;
 }
 function Source({rows}:{rows:Row[]}){return <>{rows.map((r,i)=><details className="audit-raw-evidence" key={r.SourceId??i}><summary>View source JSON{rows.length>1?` · ${r.ChildSourceId??i+1}`:''}</summary><pre className="audit-source-json">{JSON.stringify(sourceRecord(r),null,2)}</pre></details>)}</>;}
 // Render Graph setting definitions and choices without guessing the meaning of unknown values.
@@ -436,7 +447,8 @@ function BackupPolicyList({rows,details,vault}:{rows:Row[];details:Row[];vault:R
 }
 
 export function AuditExplorer({account,report,refresh}:{account:AuditAccount;report:DataAudit;refresh:number}){
-  const query=new URLSearchParams(window.location.search),requested=query.get('dataset')??'conditionalAccess';
+  const verification=report.audit.CollectorVersion==='purview-dev-verification';
+  const query=new URLSearchParams(window.location.search),requested=query.get('dataset')??(verification?'purviewDlpPolicies':'conditionalAccess');
   const parent=Object.entries(children).find(([,r])=>Object.values(r).includes(requested))?.[0]??requested;
   const [type,setType]=useState(parent),[group,setGroup]=useState(groups.find(g=>g.types.includes(parent))?.name??'Identity & access');
   const [search,setSearch]=useState(''),[page,setPage]=useState(1),[data,setData]=useState<LicenseEvidencePage>(),[selected,setSelected]=useState<string|null>(query.get('item'));
@@ -476,9 +488,9 @@ export function AuditExplorer({account,report,refresh}:{account:AuditAccount;rep
   const azureView=type==='azureResources'||type==='resourceGroups';
   const vaultView=type==='recoveryVaults';
   const singleVault=vaultView&&collection?.Status==='complete'&&collection.RecordCount===1&&!search&&(!data||data.total===1);
-  return <section className="audit-explorer" aria-label="Audit explorer"><header className="explorer-summary"><div><span className="eyebrow">Audit coverage</span><h2>{complete} / {report.collections.length} datasets collected</h2><p>{when(report.audit.CreatedAtUtc)} · {report.audit.Status}</p></div>
-    <details><summary>Collection details</summary><p>Audit ID: {report.audit.ScanId}</p><ul>{report.collections.map(c=><li key={c.DataType}>{c.Label??c.DataType}: {c.Status} · {c.RecordCount} records{c.ErrorCode?` · ${c.ErrorCode}`:''}</li>)}</ul></details></header>
-    <div className={vaultView?'explorer-layout explorer-vault-layout':azureView?'explorer-layout explorer-azure-layout':'explorer-layout'}><nav className="explorer-categories" aria-label="Audit categories">{groups.map(g=><div key={g.name}><button type="button" aria-expanded={group===g.name} onClick={()=>{const first=g.types.find(t=>report.collections.some(c=>c.DataType===t));navigate(first??`unavailable-${g.name}`,g.name);}}>{g.name}<small>{g.types.some(t=>report.collections.some(c=>c.DataType===t))?'Browse':'Not collected'}</small></button>
+  return <section className="audit-explorer" aria-label="Audit explorer"><header className="explorer-summary"><div><span className="eyebrow">{verification?'DLP verification coverage':'Audit coverage'}</span><h2>{complete} / {report.collections.length} scheduled datasets collected</h2><p>{when(report.audit.CreatedAtUtc)} · {report.audit.Status}</p></div>
+    <details><summary>Collection details</summary><p>Audit ID: {report.audit.ScanId}</p><ul>{report.collections.map(c=><li key={c.DataType}>{c.Label??c.DataType}: {c.Status} · {c.RecordCount} records{c.ErrorCode?<p>{collectionReason(c.ErrorCode)}</p>:null}</li>)}</ul></details></header>
+    <div className={vaultView?'explorer-layout explorer-vault-layout':azureView?'explorer-layout explorer-azure-layout':'explorer-layout'}><nav className="explorer-categories" aria-label="Audit categories">{groups.map(g=><div key={g.name}><button type="button" aria-expanded={group===g.name} onClick={()=>{const first=g.types.find(t=>report.collections.some(c=>c.DataType===t));navigate(first??`unavailable-${g.name}`,g.name);}}>{g.name}<small>{categoryStatus(report.collections.filter(c=>g.types.includes(c.DataType)))}</small></button>
       {group===g.name?<div className="explorer-datasets">{g.types.filter(t=>report.collections.some(c=>c.DataType===t)).map(t=><button key={t} type="button" aria-current={type===t?'page':undefined} onClick={()=>navigate(t,g.name)}>{labels[t]??report.collections.find(c=>c.DataType===t)?.Label??t}<span>{report.collections.find(c=>c.DataType===t)?.RecordCount}</span></button>)}</div>:null}</div>)}</nav>
     <section className="explorer-inventory" aria-label="Audit inventory">{vaultView?null:<p className="eyebrow">{group}</p>}<h2>{labels[type]??collection?.Label??'Not collected'}</h2><Notice collection={collection}/>
       {type==='roleAssignments'&&collection?<DirectoryRoleSummary account={account} report={report} refresh={refresh} definitions={definitions}/>:null}

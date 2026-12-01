@@ -109,10 +109,15 @@ export async function getStarterScan(tenantId:string,scanId:string) {
 export async function listTenantScans(tenantId:string,limit=25) {
   return withTenant(tenantId,async(transaction,organizationId)=>{
     const result=await request(transaction,organizationId,tenantId).input('limit',sql.Int,Math.max(1,Math.min(100,Math.floor(limit))))
-      .query('SELECT TOP(@limit) ScanId,EntityJson FROM app.ScanRuns WHERE OrganizationId=@organizationId AND TenantId=@tenantId ORDER BY CreatedAt DESC,ScanId');
-    return result.recordset.map((row:{ScanId:string;EntityJson:string})=>{
+      .query(`SELECT TOP(@limit) scans.EntityJson,audit.CollectorVersion FROM app.ScanRuns AS scans
+        LEFT JOIN app.DataAudits AS audit ON audit.OrganizationId=scans.OrganizationId
+          AND audit.TenantId=scans.TenantId AND audit.ScanId=scans.ScanId
+        WHERE scans.OrganizationId=@organizationId AND scans.TenantId=@tenantId
+        ORDER BY scans.CreatedAt DESC,scans.ScanId`);
+    return result.recordset.map((row:{EntityJson:string;CollectorVersion:string|null})=>{
       const scan=JSON.parse(row.EntityJson) as Entity;
       return {scanId:String(scan.rowKey),status:scan.status as ScanStatus,createdAt:String(scan.createdAt),completedAt:scan.completedAt as string|undefined,score:scan.score as number|undefined,
+        ...(row.CollectorVersion==='purview-dev-verification'?{purpose:'purview-verification' as const}:{}),
         ...(scan.auditScope==='licensing'?{auditScope:'licensing' as const}:scan.auditScope==='tenant'?{auditScope:'tenant' as const}:{})};
     });
   });

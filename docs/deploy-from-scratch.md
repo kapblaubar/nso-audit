@@ -457,8 +457,9 @@ record count. The collector logs its progress and the failure stage, including
 certificate loading, token acquisition, session connection and policy or rule reads.
 
 In Dev, `scripts/verify-purview-dev.mjs` creates an identifiable DLP-only audit,
-using temporary exact-IP operator SQL access. It leaves the latest-audit pointer
-and the source tenant configuration intact. Verify both collections finish and
+using temporary exact-IP operator SQL access. The portal labels it as Purview DLP
+verification in history and excludes it when selecting the current audit and
+prefilling the subscription for a new run. Verify both collections finish and
 that Compare can read their saved records. For rollback, clear the configured
 tenant list, then roll back the application packages if needed. Retain the
 additive SQL tables and saved audit history.

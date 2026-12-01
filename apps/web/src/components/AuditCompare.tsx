@@ -6,7 +6,7 @@ import type {AuditAccount} from '../auth';
 const PAGE_SIZE=25;
 const ALL_DATASETS='*';
 const date=(value:string)=>new Date(value).toLocaleString();
-const auditLabel=(audit:ScanHistoryItem)=>`${date(audit.createdAt)} · ${audit.auditScope==='tenant'?'Tenant':'Licensing'} · ${audit.status} · ${audit.scanId.slice(-8)}`;
+const auditLabel=(audit:ScanHistoryItem)=>`${date(audit.createdAt)} · ${audit.purpose==='purview-verification'?'Purview DLP verification':audit.auditScope==='tenant'?'Tenant':'Licensing'} · ${audit.status} · ${audit.scanId.slice(-8)}`;
 const formatValue=(value:unknown)=>value===undefined?'—':JSON.stringify(value,null,2);
 
 function ComparisonRecord({record,onlyDifferences}:{record:ComparedRecord;onlyDifferences:boolean}){
